@@ -5,7 +5,8 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
 
-from backend.config import ADMIN_USERNAMES, BOT_TOKEN, TEACHER_CHAT_ID, WEBAPP_URL
+from backend.config import BOT_TOKEN, WEBAPP_URL
+from backend.auth import is_admin
 from backend.database import SessionLocal
 from backend.models import NewsPost
 
@@ -53,7 +54,7 @@ async def on_app(message: Message) -> None:
 
 def _is_teacher(message: Message) -> bool:
     u = message.from_user
-    return bool(u and (u.id == TEACHER_CHAT_ID or (u.username or "").lower() in ADMIN_USERNAMES))
+    return bool(u and is_admin(u.username))
 
 
 @router_dp.message(Command("news"))

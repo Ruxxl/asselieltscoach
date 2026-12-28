@@ -10,6 +10,7 @@ from backend.database import get_session
 from backend.models import TestAnswer, TestAttempt
 from backend.schemas import ReadingCheckResult
 from backend.services.gemini import GeminiNotConfigured, grade_reading_answer
+from backend.uploads import read_audio
 
 router = APIRouter(prefix="/api/test", tags=["test"])
 
@@ -27,7 +28,7 @@ async def reading_check(
     # на запросы вне Mini App (например, прямые curl-запросы к API в обход Telegram).
     user = await require_user(session, x_telegram_init_data)
 
-    audio_bytes = await audio.read()
+    audio_bytes = await read_audio(audio)
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Пустой аудиофайл")
 

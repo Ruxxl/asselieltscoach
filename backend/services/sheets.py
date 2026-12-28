@@ -36,6 +36,10 @@ _queue: asyncio.Queue[tuple[str, dict]] | None = None
 _worker_task: asyncio.Task | None = None
 # Пока Таблица не прочитана, зеркало не пишем: id в пустой базе начинаются заново и затёрли бы старые строки.
 _mirror_ready = False
+# Пока False, оплаты и доступы не пишем: пустая строка затёрла бы в Таблице настоящую.
+_restored = False
+_retry_task: asyncio.Task | None = None
+_RETRY_SECONDS = 30
 _backfill: list[tuple[str, int]] = []
 
 
@@ -194,10 +198,26 @@ async def _worker() -> None:
             _queue.task_done()
 
 
+def restored() -> bool:
+    return not SHEETS_ENABLED or _restored
+
+
+async def _retry_restore() -> None:
+    while not _restored:
+        await asyncio.sleep(_RETRY_SECONDS)
+        try:
+            async with SessionLocal() as session:
+                await restore(session, late=True)
+        except Exception:
+            logger.exception("Sheets late restore failed")
+
+
 def start() -> None:
-    global _queue, _worker_task
+    global _queue, _worker_task, _retry_task
     if not SHEETS_ENABLED or _worker_task:
         return
+    if not _restored:
+        _retry_task = asyncio.create_task(_retry_restore())
     _queue = asyncio.Queue()
     _worker_task = asyncio.create_task(_worker())
     # Первичная выгрузка того, чего в Таблице ещё нет.
@@ -209,6 +229,8 @@ def start() -> None:
 async def stop() -> None:
     """При остановке (деплой) даём очереди дописаться, но не дольше 20 с."""
     global _worker_task
+    if _retry_task:
+        _retry_task.cancel()
     if not _worker_task or _queue is None:
         return
     try:
@@ -219,8 +241,11 @@ async def stop() -> None:
     _worker_task = None
 
 
-async def restore(session: AsyncSession) -> None:
-    """Заливает в пустую после деплоя SQLite то, что есть в Таблице. Уже существующие строки не трогает."""
+async def restore(session: AsyncSession, late: bool = False) -> None:
+    """Заливает в пустую после деплоя SQLite то, что есть в Таблице. Уже существующие строки не трогает.
+
+    late — повтор на уже работающем сервере: только ученики, покупки, прогресс и доступы. Зеркало
+    накатывается по id и затёрло бы созданное за это время, поэтому оно ждёт следующего запуска."""
     if not SHEETS_ENABLED:
         return
     data = None
@@ -236,10 +261,11 @@ async def restore(session: AsyncSession) -> None:
         return
 
     session.info["sheets_skip"] = True
-    global _mirror_ready
+    global _mirror_ready, _restored
     try:
         # Курсы — до покупок: покупки ищут курс по коду.
-        _backfill[:] = await sheets_mirror.restore(session, data)
+        if not late:
+            _backfill[:] = await sheets_mirror.restore(session, data)
         code_to_id = {code: cid for cid, code in (await _course_codes()).items()}
 
         users = 0
@@ -317,7 +343,8 @@ async def restore(session: AsyncSession) -> None:
             granted.add(int(r["user_id"]))
 
         await session.commit()
-        _mirror_ready = True
+        _restored = True
+        _mirror_ready = not late
         logger.info(
             "Sheets restore: %s users, %s purchases, %s lesson progress",
             users, purchases, progress,

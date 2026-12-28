@@ -10,6 +10,7 @@ from backend.auth import require_admin
 from backend.database import get_session
 from backend.models import Access, Course, CoursePurchase, Module, SpeakingSession, SpeakingTopic, User
 from backend.routers.courses import _COURSE_OPTIONS
+from backend.services import sheets
 from backend.schemas import (
     AdminAccessIn,
     AdminCourseIn,
@@ -24,6 +25,16 @@ from backend.schemas import (
 )
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+
+@router.get("/me")
+async def admin_me(
+    x_telegram_init_data: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_session),
+):
+    """200 — админ (мини-апп показывает вкладку), иначе 403."""
+    await require_admin(session, x_telegram_init_data)
+    return {"status": "ok"}
 
 
 @router.get("/stats", response_model=AdminStatsOut)
@@ -106,6 +117,8 @@ async def set_user_access(
 ):
     """paid — оплата проверена, free — бесплатный доступ (оба на 6 месяцев), revoke — закрыть."""
     await require_admin(session, x_telegram_init_data)
+    if not sheets.restored():
+        raise HTTPException(status_code=503, detail="Данные из Google Таблицы ещё не загружены. Попробуйте через пару минут.")
     if not await session.get(User, user_id):
         raise HTTPException(status_code=404, detail="Ученик не найден")
     row = await session.get(Access, user_id)
@@ -115,6 +128,9 @@ async def set_user_access(
     now = datetime.utcnow()
     if payload.action == "revoke":
         row.expires_at = now
+    elif pkg.is_active(row) and not row.claimed_at:
+        # Повторное нажатие без новой заявки: не добавляем ещё 6 месяцев и вторую выручку.
+        return {"status": "ok"}
     else:
         # Продление не съедает остаток действующего доступа.
         row.expires_at = (row.expires_at if pkg.is_active(row) else now) + pkg.ACCESS_DURATION

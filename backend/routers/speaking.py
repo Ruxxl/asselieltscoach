@@ -31,6 +31,7 @@ from backend.services.speaking import (
     spoken_question,
 )
 from backend.services.tts import synthesize_b64
+from backend.uploads import read_audio
 
 router = APIRouter(prefix="/api/speaking", tags=["speaking"])
 
@@ -106,7 +107,7 @@ async def list_speaking_topics(
     package = await has_access(session, user.id if user else None)
     free = await free_topic_ids(session)
     rows = await session.execute(
-        select(SpeakingTopic).where(SpeakingTopic.is_active == True).order_by(SpeakingTopic.order)  # noqa: E712
+        select(SpeakingTopic).where(SpeakingTopic.is_active == True).order_by(SpeakingTopic.order, SpeakingTopic.id)  # noqa: E712
     )
     return [
         SpeakingTopicPublicOut(
@@ -228,7 +229,7 @@ async def submit_answer(
     steps = _load_steps(speaking_session)
     step = _step(steps, index)
 
-    audio_bytes = await audio.read()
+    audio_bytes = await read_audio(audio)
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Пустой аудиофайл")
     # MediaRecorder на iOS пишет audio/mp4, на Android/десктопе — audio/webm;codecs=opus;

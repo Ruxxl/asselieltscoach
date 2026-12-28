@@ -18,8 +18,8 @@ services:
       # Writing Checker: модель мощнее для разбора эссе (откат на GEMINI_MODEL при исчерпании квоты).
       - key: WRITING_GEMINI_MODEL
         value: gemini-3.5-flash
-      - key: TEACHER_CHAT_ID
-        value: "998292747"
+      - key: ADMIN_USERNAMES
+        value: assel_result,ISNRUS
       - key: DATABASE_URL
         value: sqlite+aiosqlite:///./echo_english.db
       # Озвучка реплик экзаменатора Speaking Practice (backend/services/tts.py).

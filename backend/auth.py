@@ -4,9 +4,13 @@ from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.config import ADMIN_USERNAMES, TEACHER_CHAT_ID
+from backend.config import ADMIN_USERNAMES
 from backend.models import User
 from backend.telegram_auth import parse_init_data
+
+
+def is_admin(username: str | None) -> bool:
+    return (username or "").lower() in ADMIN_USERNAMES
 
 
 async def get_or_create_user(session: AsyncSession, init_data: str | None) -> User | None:
@@ -16,6 +20,10 @@ async def get_or_create_user(session: AsyncSession, init_data: str | None) -> Us
         return None
     user = await session.get(User, tg_user["id"])
     if user:
+        # Ник в Telegram меняется, а по нему ищем, кому слать уведомления админам.
+        if user.username != tg_user.get("username"):
+            user.username = tg_user.get("username")
+            await session.commit()
         return user
 
     user = User(
@@ -47,12 +55,8 @@ async def require_user(session: AsyncSession, init_data: str | None) -> User:
 
 
 async def require_admin(session: AsyncSession, init_data: str | None) -> User:
-    """Доступ к админке — только для TEACHER_CHAT_ID (numeric Telegram id, не username —
-    id не меняется и не может быть подделан, т.к. берётся из подписанного initData)."""
+    """Доступ к админке — только для ADMIN_USERNAMES (username берётся из подписанного initData)."""
     tg_user = parse_init_data(init_data)
-    if not tg_user or not (
-        tg_user["id"] == TEACHER_CHAT_ID
-        or (tg_user.get("username") or "").lower() in ADMIN_USERNAMES
-    ):
+    if not tg_user or not is_admin(tg_user.get("username")):
         raise HTTPException(status_code=403, detail="Доступ только для преподавателя")
     return await require_user(session, init_data)

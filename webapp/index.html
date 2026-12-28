@@ -1227,7 +1227,7 @@
     <div id="myCoursesList"><div class="hint">Загружаю…</div></div>
   </section>
 
-  <!-- 16: admin dashboard (только для TEACHER_CHAT_ID) -->
+  <!-- 16: admin dashboard (только для админов) -->
   <section class="screen" data-screen="admin">
     <div class="apphead"><div class="brand">Админка</div></div>
     <div class="statgrid" id="adminStatGrid" style="grid-template-columns:1fr 1fr 1fr;"></div>
@@ -1358,8 +1358,6 @@
   }
   if (!GRAMMAR_ENABLED) document.getElementById('grammarToolCard').style.display = 'none';
   const ONBOARDED_KEY = 'echoIeltsOnboarded';
-  const ADMIN_USERNAMES = ['assel_result']; // синхронно с backend/config.py:ADMIN_USERNAMES
-  const TEACHER_CHAT_ID = 998292747; // держим в синхроне с backend/config.py:TEACHER_CHAT_ID (проверка на клиенте — только для показа вкладки, настоящая защита на сервере)
 
   // Точка-индикатор под активной вкладкой плавно скользит между табами вместо мгновенного прыжка.
   function updateTabDot(activeTab){
@@ -1422,9 +1420,10 @@
     if (tgUser.photo_url) {
       document.getElementById('pavatar').innerHTML = `<img src="${tgUser.photo_url}" alt="${tgUser.first_name || 'Аватар'}">`;
     }
-    if (tgUser.id === TEACHER_CHAT_ID || ADMIN_USERNAMES.includes((tgUser.username || '').toLowerCase())) {
-      document.getElementById('adminTabBtn').style.display = '';
-    }
+    // Кто админ, решает сервер.
+    fetch('/api/admin/me', { headers: authHeaders() })
+      .then(res => { if (res.ok) document.getElementById('adminTabBtn').style.display = ''; })
+      .catch(() => {});
   }
 
   // Приветственный экран: имя берём из Telegram-аккаунта, тон приветствия — по времени суток.
@@ -1658,6 +1657,14 @@
   function cancelCheckout(){
     go(paywallFrom);
     if (paywallFrom === 'speakingTopicPicker') renderSpeakingTopicPicker();
+    if (paywallFrom === 'course') refreshCurrentCourse();
+  }
+
+  // Доступ могли открыть, пока ученик был на странице оплаты, — перерисовываем замки.
+  async function refreshCurrentCourse(){
+    await loadCourses();
+    const fresh = coursesCache.find(c => c.code === currentCourse?.code);
+    if (fresh && document.querySelector('.screen.active')?.dataset.screen === 'course') openCourse(fresh);
   }
 
   async function loadAccess(){
@@ -1926,9 +1933,9 @@
 
         const panel = document.getElementById(cfg.aiPanelId);
         panel.innerHTML = `
-          <div class="transcript"><b>Распознанный ответ</b>"${data.transcript}"</div>
+          <div class="transcript"><b>Распознанный ответ</b>"${escapeHtml(data.transcript)}"</div>
           <div class="verdict ${data.is_correct ? '' : 'bad'}">${data.is_correct ? CHECK_ICON + ' Ответ верный' : XMARK_ICON + ' Ответ неточный'} · ${Math.round(data.accuracy_score)}%</div>
-          <div class="aiFeedback">${data.feedback}</div>`;
+          <div class="aiFeedback">${escapeHtml(data.feedback)}</div>`;
         panel.classList.add('show');
 
         if (data.is_correct || !cfg.blockOnWrong) {
@@ -2522,7 +2529,7 @@
     }
   }
 
-  // ---- Админка (только для TEACHER_CHAT_ID — настоящая проверка на backend) ----
+  // ---- Админка (только для админов — проверка на backend) ----
   async function loadAdmin(){
     renderAdminCourseList();
     loadAdminSpeakingTopics();
@@ -2568,6 +2575,7 @@
         </div>
         <div style="display:flex; gap:6px;">
           ${u.claimed_at || !u.access_until ? `<button class="btn btn-ghost" onclick="setAccess(${u.id}, 'paid')">Оплачено</button>` : ''}
+          ${u.claimed_at && !u.access_until ? `<button class="btn btn-ghost" onclick="setAccess(${u.id}, 'revoke')">Отклонить</button>` : ''}
           ${u.access_until ? `<button class="btn btn-ghost" onclick="setAccess(${u.id}, 'revoke')">Закрыть</button>` : `<button class="btn btn-ghost" onclick="setAccess(${u.id}, 'free')">Бесплатно</button>`}
         </div>
       </div>
@@ -2575,7 +2583,7 @@
   }
 
   async function setAccess(userId, action){
-    const question = { paid: 'Оплата получена? Открыть доступ на 6 месяцев', free: 'Открыть бесплатный доступ на 6 месяцев', revoke: 'Закрыть доступ' }[action];
+    const question = { paid: 'Оплата получена? Открыть доступ на 6 месяцев', free: 'Открыть бесплатный доступ на 6 месяцев', revoke: 'Закрыть доступ (и убрать заявку)' }[action];
     if (!confirm(question + '?')) return;
     const res = await fetch(`/api/admin/users/${userId}/access`, {
       method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
@@ -2733,7 +2741,10 @@
       questions: document.getElementById('astfQuestions').value.split('\n').map(l => l.trim()).filter(Boolean),
       part: document.getElementById('astfPart').value,
       category: document.getElementById('astfCategory').value,
-      order: Number(document.getElementById('astfOrder').value) || 0,
+      // Пустое поле — не 0: тема с нулём встала бы в начало и заняла бесплатное место.
+      order: document.getElementById('astfOrder').value.trim() === ''
+        ? (adminSpeakingTopicsCache.find(t => t.id === adminEditingSpeakingTopicId)?.order ?? adminSpeakingTopicsCache.length)
+        : Number(document.getElementById('astfOrder').value) || 0,
       is_active: document.getElementById('astfActive').checked,
     };
     if (payload.part === 'part1' && !payload.question_text && payload.questions.length) payload.question_text = payload.questions[0];

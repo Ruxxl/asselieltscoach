@@ -1,7 +1,7 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 
 class LessonBrief(BaseModel):
@@ -217,7 +217,7 @@ class AccessOut(BaseModel):
 
 
 class AccessClaimRequest(BaseModel):
-    payer_name: str = Field(min_length=2, max_length=128)
+    payer_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=128)]
 
 
 class AdminAccessIn(BaseModel):
