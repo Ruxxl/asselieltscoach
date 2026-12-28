@@ -3,6 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from backend.access import has_access
 from backend.auth import get_or_create_user
 from backend.database import get_session
 from backend.models import Course, CoursePurchase, LessonProgress, Module
@@ -27,9 +28,10 @@ async def _completed_lesson_ids(session: AsyncSession, user_id: int | None) -> s
     return set(result.scalars().all())
 
 
-def _to_out(course: Course, owned_ids: set[int], completed_ids: set[int]) -> CourseOut:
+def _to_out(course: Course, owned_ids: set[int], completed_ids: set[int], package: bool) -> CourseOut:
     out = CourseOut.model_validate(course)
-    out.owned = course.id in owned_ids
+    out.in_development = not any(module.lessons for module in course.modules)
+    out.owned = course.id in owned_ids or (package and not out.in_development)
 
     total_real = 0
     completed_real = 0
@@ -50,8 +52,9 @@ async def list_courses(
     user = await get_or_create_user(session, x_telegram_init_data)
     owned_ids = await _owned_course_ids(session, user.id if user else None)
     completed_ids = await _completed_lesson_ids(session, user.id if user else None)
+    package = await has_access(session, user.id if user else None)
     result = await session.execute(select(Course).options(_COURSE_OPTIONS).order_by(Course.order))
-    return [_to_out(c, owned_ids, completed_ids) for c in result.scalars().all()]
+    return [_to_out(c, owned_ids, completed_ids, package) for c in result.scalars().all()]
 
 
 @router.get("/{code}", response_model=CourseOut)
@@ -69,4 +72,5 @@ async def get_course(
     user = await get_or_create_user(session, x_telegram_init_data)
     owned_ids = await _owned_course_ids(session, user.id if user else None)
     completed_ids = await _completed_lesson_ids(session, user.id if user else None)
-    return _to_out(course, owned_ids, completed_ids)
+    package = await has_access(session, user.id if user else None)
+    return _to_out(course, owned_ids, completed_ids, package)

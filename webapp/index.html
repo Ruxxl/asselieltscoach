@@ -404,6 +404,7 @@
   .spkGroupTitle:first-child{margin-top:2px;}
   .spkTopic small{display:block; margin-top:3px; font:500 11.5px var(--font-sans); color:var(--text-secondary);}
   .spkTopic.sel small{color:#0F766E;}
+  .spkTopic.locked{opacity:.55;}
   .spkProgText{font:600 12.5px var(--font-sans); color:var(--text-secondary);}
   .spkProg{height:5px; border-radius:99px; background:var(--surface-2); overflow:hidden; margin:6px 0 14px;}
   .spkProg i{display:block; height:100%; background:var(--accent-strong); transition:width .25s ease;}
@@ -661,6 +662,11 @@
   .gcSummary b{color:var(--text);}
   .gcUndo{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:10px; padding:9px 12px; border-radius:12px; background:var(--wr-tint); font:600 13px var(--font-sans); color:var(--wr-ink);}
   .wrTool[disabled]{opacity:.4; cursor:default;}
+  .checkoutAmount{text-align:center; font:800 34px var(--font-sans); margin:6px 0 2px;}
+  .checkoutAmount .cur{font-size:20px; margin-left:4px;}
+  .checkoutCard{border:1px solid var(--border); border-radius:14px; padding:14px;}
+  .checkoutHint{font:500 13px/1.6 var(--font-sans); color:var(--text-secondary); margin:14px 0;}
+  #checkoutPayer{width:100%; box-sizing:border-box; padding:11px 12px; border:1px solid var(--border); border-radius:12px; background:transparent; color:var(--text); font:500 14px var(--font-sans); margin-bottom:10px;}
 </style>
 </head>
 <body>
@@ -780,6 +786,28 @@
     <div class="aiError" id="courseBuyError" style="display:none; margin-top:6px;"></div>
     <div class="spacer"></div>
     <div class="bottombar"><button class="btn btn-primary btn-wide" id="courseBuyBtn" onclick="onCourseBuyBtnClick()">ПРОДОЛЖИТЬ УРОК</button></div>
+  </section>
+
+  <!-- 9b: страница продаж пакета. Оплата по Kaspi-ссылке, доступ открывает преподаватель
+       (backend/routers/access.py) -->
+  <section class="screen" data-screen="checkout">
+    <div class="topbar"><button class="xbtn" onclick="cancelCheckout()"><svg class="svgicon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg></button></div>
+    <div class="checkoutAmount"><span id="checkoutAmount">9 900</span><span class="cur">₸</span></div>
+    <div style="text-align:center; font:700 14px var(--font-sans);">за <span id="checkoutMonths">6</span> месяцев доступа</div>
+    <div class="hint" id="checkoutDeadline" style="text-align:center;">Цена действует до 7 января. После этой даты стоимость может измениться.</div>
+    <div class="sectiontitle" style="margin-top:18px;">Что входит в пакет</div>
+    <div class="checkoutCard">
+      <div style="font:600 14px var(--font-sans);">IELTS Speaking-тренажёр + курс IELTS</div>
+      <div class="hint">Все темы Speaking (Part 1, 2 и 3) с разбором ответов и все уроки курса. Срок доступа — 6 месяцев.</div>
+    </div>
+    <div class="checkoutCard" id="checkoutStatus" style="display:none; margin-top:12px; font:600 13px/1.5 var(--font-sans);"></div>
+    <div id="checkoutForm">
+      <div class="checkoutHint">1. Оплатите через Kaspi — сумму <b id="checkoutPayAmount">9 900 ₸</b> введите вручную.<br>2. Напишите имя, как в Kaspi, и нажмите «Я оплатил».<br>3. Преподаватель проверит оплату и откроет доступ.</div>
+      <button class="btn btn-primary btn-wide" onclick="openKaspi()" style="margin-bottom:12px;">Оплатить через Kaspi</button>
+      <div class="field"><label for="checkoutPayer">Имя плательщика в Kaspi</label><input type="text" id="checkoutPayer" maxlength="128" placeholder="Например, Айгерим С."></div>
+      <button class="btn btn-ghost btn-wide" id="checkoutClaimBtn" onclick="claimPayment()">Я оплатил</button>
+    </div>
+    <div class="aiError" id="checkoutError" style="display:none; margin-top:10px;"></div>
   </section>
 
   <!-- 10b: lesson reader — реальный контент урока с backend (сейчас: A1 Vocabulary/Grammar) -->
@@ -1452,6 +1480,7 @@
   // ---- Каталог курсов: реальный запрос к backend, владение проверяется на сервере ----
   const LEVEL_COLORS = {B55:'#DCEEFB', B65:'#D3F3F5', B75:'#D7F5E3'};
   let coursesCache = [];
+  const PACKAGE_PRICE = '9 900 ₸'; // как backend/access.py:PRICE_KZT
 
   async function loadCourses(){
     const listEl = document.getElementById('courseList');
@@ -1481,13 +1510,13 @@
     listEl.innerHTML = '';
     coursesCache.forEach(c => {
       const card = document.createElement('div');
-      card.className = 'levelcard' + (c.owned ? ' reco' : '');
-      card.onclick = () => openCourse(c);
+      card.className = 'levelcard' + (c.owned ? ' reco' : '') + (c.in_development ? ' locked' : '');
+      if (!c.in_development) card.onclick = () => openCourse(c);
       card.innerHTML = `
         ${c.owned ? `<div class="recotag">Куплено ${CHECK_ICON}</div>` : ''}
         <div class="lv" style="background:${LEVEL_COLORS[c.code] || 'var(--surface-2)'};">${c.code}</div>
-        <div><div class="tt">${c.title}</div><div class="ds">${c.description}</div></div>
-        <div class="rt">${c.owned ? '' : `<span class="price">${LOCK_ICON} ${c.price_kzt.toLocaleString('ru-RU')} ₸</span>`}</div>`;
+        <div><div class="tt">${c.title}</div><div class="ds">${c.in_development ? 'В разработке. Будет опубликован после 7 января' : c.description}</div></div>
+        <div class="rt">${c.in_development ? `<span class="lockTag">${LOCK_ICON}</span>` : c.owned ? '' : `<span class="price">${LOCK_ICON} ${PACKAGE_PRICE}<br><small>6 месяцев</small></span>`}</div>`;
       listEl.appendChild(card);
     });
   }
@@ -1536,11 +1565,21 @@
       const countLabel = hasRealLessons
         ? `${m.completed_lessons}/${m.lesson_count} уроков${i === 0 && !c.owned ? ' · бесплатно' : ''}`
         : `${m.lesson_count} уроков`;
-      const msContent = !hasRealLessons ? '<span class="soonTag">Скоро</span>' : (unlocked ? CHEVRON_DOWN_ICON : LOCK_ICON);
+      const isTrainer = m.kind === 'speaking' && !hasRealLessons;
+      const msContent = isTrainer ? CHEVRON_DOWN_ICON : !hasRealLessons ? '<span class="soonTag">Скоро</span>' : (unlocked ? CHEVRON_DOWN_ICON : LOCK_ICON);
       row.innerHTML = `<div class="mi">${MODULE_ICONS[m.kind] || BOOK_ICON}</div>
         <div style="flex:1"><div class="mt">${m.title}</div><div class="mc">${countLabel}</div></div>
         <div class="ms" id="ms-${c.code}-${m.id}">${msContent}</div>`;
       modsEl.appendChild(row);
+
+      if (isTrainer) {
+        row.querySelector('.mc').textContent = 'Тренажёр Speaking';
+        row.style.cursor = 'pointer';
+        row.style.opacity = '1';
+        row.classList.remove('locked');
+        row.onclick = () => go('speaking');
+        return;
+      }
 
       if (!hasRealLessons) {
         // Модуль без реального контента — всегда "Скоро", без демо-заглушки вместо него.
@@ -1556,7 +1595,7 @@
         lrow.style.opacity = unlocked ? '1' : '.5';
         lrow.innerHTML = `<div class="lrIcon">${BOOK_OPEN_ICON}</div>
           <div style="flex:1"><div class="lrTitle">${l.title}</div><div class="lrMeta">читать (${l.read_minutes} мин)</div></div>`;
-        if (unlocked) lrow.onclick = (e) => { e.stopPropagation(); openLessonReader(l.id); };
+        lrow.onclick = (e) => { e.stopPropagation(); if (unlocked) openLessonReader(l.id); else openCheckout(); };
         sublist.appendChild(lrow);
       });
       modsEl.appendChild(sublist);
@@ -1573,9 +1612,8 @@
     const btn = document.getElementById('courseBuyBtn');
     const hasAnyRealLessons = c.modules.some(m => m.lessons && m.lessons.length);
     if (!c.owned) {
-      // Приём оплаты ещё не подключён — платный курс купить нельзя.
-      btn.textContent = c.price_kzt.toLocaleString('ru-RU') + ' ₸ · Kaspi Pay скоро';
-      btn.disabled = true;
+      btn.textContent = 'КУПИТЬ ДОСТУП · ' + PACKAGE_PRICE + ' / 6 МЕС';
+      btn.disabled = false;
     } else if (hasAnyRealLessons) {
       btn.textContent = 'ПРОДОЛЖИТЬ УРОК';
       btn.disabled = false;
@@ -1598,10 +1636,83 @@
   function onCourseBuyBtnClick(){
     if (!currentCourse) return;
     if (!currentCourse.owned) {
+      openCheckout();
       return;
     }
     const nextModule = currentCourse.modules.find(m => m.lessons && m.lessons.length);
     if (nextModule) openLessonReader(nextModule.lessons[0].id);
+  }
+
+  // ---- Пакет «курс + тренажёр»: страница продаж, оплата по Kaspi-ссылке ----
+  let accessInfo = null;
+  let paywallFrom = 'home';
+
+  function openCheckout(){
+    const from = document.querySelector('.screen.active')?.dataset.screen;
+    if (from && from !== 'checkout') paywallFrom = from;
+    document.getElementById('checkoutError').style.display = 'none';
+    go('checkout');
+    loadAccess();
+  }
+
+  function cancelCheckout(){
+    go(paywallFrom);
+    if (paywallFrom === 'speakingTopicPicker') renderSpeakingTopicPicker();
+  }
+
+  async function loadAccess(){
+    try {
+      const res = await fetch('/api/access', { headers: authHeaders() });
+      if (res.ok) renderAccess(await res.json());
+    } catch (e) {}
+  }
+
+  function renderAccess(info){
+    accessInfo = info;
+    const price = info.price_kzt.toLocaleString('ru-RU');
+    document.getElementById('checkoutAmount').textContent = price;
+    document.getElementById('checkoutPayAmount').textContent = price + ' ₸';
+    document.getElementById('checkoutMonths').textContent = info.months;
+    document.getElementById('checkoutDeadline').style.display = info.show_price_deadline ? '' : 'none';
+    const status = document.getElementById('checkoutStatus');
+    status.textContent = info.active
+      ? 'Доступ открыт до ' + formatDate(info.expires_at)
+      : info.pending ? 'Заявка отправлена. Доступ откроется после проверки оплаты.' : '';
+    status.style.display = status.textContent ? '' : 'none';
+    document.getElementById('checkoutForm').style.display = info.active ? 'none' : '';
+    if (info.active) loadCourses();
+  }
+
+  function openKaspi(){
+    const url = accessInfo?.pay_url || 'https://pay.kaspi.kz/pay/fsfw23hj';
+    if (tg?.openLink) tg.openLink(url); else window.open(url, '_blank');
+  }
+
+  async function claimPayment(){
+    const errEl = document.getElementById('checkoutError');
+    const btn = document.getElementById('checkoutClaimBtn');
+    const name = document.getElementById('checkoutPayer').value.trim();
+    errEl.style.display = 'none';
+    if (name.length < 2) {
+      errEl.textContent = 'Напишите имя плательщика, как в Kaspi.';
+      errEl.style.display = 'block';
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const res = await fetch('/api/access/claim', {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ payer_name: name }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Не удалось отправить заявку');
+      renderAccess(data);
+    } catch (e) {
+      errEl.textContent = e.message;
+      errEl.style.display = 'block';
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   // ---- Читалка реального урока + его тест (по образцу study.ru) ----
@@ -1907,7 +2018,7 @@
     startBtn.disabled = true;
     el.innerHTML = '<div class="hint">Загружаю…</div>';
     try {
-      const res = await fetch('/api/speaking/topics');
+      const res = await fetch('/api/speaking/topics', { headers: authHeaders() });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const topics = (await res.json()).filter(t => t.part === speakingChoice.part);
       if (!topics.length) { el.innerHTML = '<div class="hint">Темы ещё не добавлены.</div>'; return; }
@@ -1920,8 +2031,10 @@
         list.forEach(t => {
           const btn = document.createElement('button');
           btn.className = 'spkTopic';
-          btn.innerHTML = `${escapeHtml(t.title)}<small>${t.question_count} ${speakingPlural(t.question_count)}</small>`;
+          if (t.locked) btn.classList.add('locked');
+          btn.innerHTML = `${t.locked ? LOCK_ICON + ' ' : ''}${escapeHtml(t.title)}<small>${t.question_count} ${speakingPlural(t.question_count)}</small>`;
           btn.onclick = () => {
+            if (t.locked) { openCheckout(); return; }
             speakingChoice.topicId = t.id;
             el.querySelectorAll('.spkTopic').forEach(b => b.classList.toggle('sel', b === btn));
             startBtn.disabled = false;
@@ -2264,6 +2377,7 @@
         body: JSON.stringify({ topic_id: topicId }),
       });
       const data = await res.json();
+      if (res.status === 402) { openCheckout(); return; }
       if (!res.ok) throw new Error(data.detail || 'Ошибка сервера');
       ++speakingToken;
       speakingBusy = false;
@@ -2438,7 +2552,7 @@
       row.className = 'mycourse';
       row.style.cursor = 'pointer';
       row.innerHTML = `<div class="ic" style="background:${LEVEL_COLORS[c.code] || 'var(--surface-2)'};">${c.code}</div>
-        <div style="flex:1"><div class="tt">${escapeHtml(c.title)}</div><div class="hint">${c.price_kzt.toLocaleString('ru-RU')} ₸</div></div>`;
+        <div style="flex:1"><div class="tt">${escapeHtml(c.title)}</div><div class="hint">${c.in_development ? 'в разработке' : 'входит в пакет'}</div></div>`;
       row.onclick = () => openAdminCourseForm(c);
       el.appendChild(row);
     });
@@ -2446,13 +2560,30 @@
 
   function renderAdminUsers(users){
     document.getElementById('adminUserList').innerHTML = users.map(u => `
-      <div class="mycourse">
-        <div style="flex:1">
+      <div class="mycourse" style="flex-wrap:wrap;">
+        <div style="flex:1; min-width:180px;">
           <div class="tt">${escapeHtml(u.full_name || u.username || ('id' + u.id))}</div>
-          <div class="hint">${u.username ? '@' + escapeHtml(u.username) : 'без username'} · куплено курсов: ${u.owned_courses_count}</div>
+          <div class="hint">${u.username ? '@' + escapeHtml(u.username) : 'без username'} · ${u.access_until ? 'доступ до ' + formatDate(u.access_until) : 'без доступа'}</div>
+          ${u.claimed_at ? `<div class="hint" style="color:var(--accent);">Пишет, что оплатил(а). Имя в Kaspi: ${escapeHtml(u.payer_name)}</div>` : ''}
+        </div>
+        <div style="display:flex; gap:6px;">
+          ${u.claimed_at || !u.access_until ? `<button class="btn btn-ghost" onclick="setAccess(${u.id}, 'paid')">Оплачено</button>` : ''}
+          ${u.access_until ? `<button class="btn btn-ghost" onclick="setAccess(${u.id}, 'revoke')">Закрыть</button>` : `<button class="btn btn-ghost" onclick="setAccess(${u.id}, 'free')">Бесплатно</button>`}
         </div>
       </div>
     `).join('');
+  }
+
+  async function setAccess(userId, action){
+    const question = { paid: 'Оплата получена? Открыть доступ на 6 месяцев', free: 'Открыть бесплатный доступ на 6 месяцев', revoke: 'Закрыть доступ' }[action];
+    if (!confirm(question + '?')) return;
+    const res = await fetch(`/api/admin/users/${userId}/access`, {
+      method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ action }),
+    });
+    if (!res.ok) alert('Не получилось, попробуйте ещё раз.');
+    await loadCourses();
+    loadAdmin();
   }
 
   let adminEditingCode = null;

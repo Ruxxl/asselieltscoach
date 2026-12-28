@@ -21,11 +21,11 @@ from sqlalchemy.orm import Session
 
 from backend.config import SHEETS_ENABLED, SHEETS_SECRET, SHEETS_WEBHOOK_URL
 from backend.database import SessionLocal
-from backend.models import Course, CoursePurchase, LessonProgress, User
+from backend.models import Access, Course, CoursePurchase, LessonProgress, User
 
 logger = logging.getLogger(__name__)
 
-SHEETS = ["users", "purchases", "lesson_progress"]
+SHEETS = ["users", "purchases", "lesson_progress", "access"]
 _TIMEOUT = aiohttp.ClientTimeout(total=60)
 _BATCH = 50
 
@@ -59,6 +59,17 @@ def _snapshot(obj, is_new: bool) -> tuple[str, dict] | None:
     elif isinstance(obj, LessonProgress):
         row = {"key": f"{obj.user_id}:{obj.lesson_id}", "user_id": obj.user_id, "lesson_id": obj.lesson_id}
         sheet = "lesson_progress"
+    elif isinstance(obj, Access):
+        row = {
+            "key": str(obj.user_id),
+            "user_id": obj.user_id,
+            "expires_at": _iso(obj.expires_at),
+            "source": obj.source,
+            "claimed_at": _iso(obj.claimed_at),
+            "payer_name": obj.payer_name,
+            "price_paid": obj.price_paid or 0,
+        }
+        sheet = "access"
     else:
         return None
     if is_new:
@@ -255,6 +266,22 @@ async def restore(session: AsyncSession) -> None:
             )
             done.add(pair)
             progress += 1
+
+        granted = set((await session.execute(select(Access.user_id))).scalars().all())
+        for r in data.get("access") or []:
+            if not r.get("user_id") or int(r["user_id"]) in granted:
+                continue
+            session.add(
+                Access(
+                    user_id=int(r["user_id"]),
+                    expires_at=_parse_dt(r.get("expires_at")),
+                    source=r.get("source"),
+                    claimed_at=_parse_dt(r.get("claimed_at")),
+                    payer_name=r.get("payer_name"),
+                    price_paid=int(float(r.get("price_paid") or 0)),
+                )
+            )
+            granted.add(int(r["user_id"]))
 
         await session.commit()
         logger.info(

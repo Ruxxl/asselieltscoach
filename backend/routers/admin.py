@@ -1,14 +1,17 @@
 import json
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend import access as pkg
 from backend.auth import require_admin
 from backend.database import get_session
-from backend.models import Course, CoursePurchase, Module, SpeakingSession, SpeakingTopic, User
+from backend.models import Access, Course, CoursePurchase, Module, SpeakingSession, SpeakingTopic, User
 from backend.routers.courses import _COURSE_OPTIONS
 from backend.schemas import (
+    AdminAccessIn,
     AdminCourseIn,
     AdminCoursePatch,
     AdminCourseStatOut,
@@ -36,6 +39,12 @@ async def get_stats(
         await session.execute(select(func.coalesce(func.sum(CoursePurchase.price_paid), 0)))
     ).scalar_one()
 
+    package_count, package_sales = (
+        await session.execute(
+            select(func.count(), func.coalesce(func.sum(Access.price_paid), 0)).where(Access.price_paid > 0)
+        )
+    ).one()
+
     by_course_rows = await session.execute(
         select(
             Course.code,
@@ -55,8 +64,8 @@ async def get_stats(
 
     return AdminStatsOut(
         total_users=total_users,
-        purchases_count=purchases_count,
-        total_sales_kzt=total_sales,
+        purchases_count=purchases_count + package_count,
+        total_sales_kzt=total_sales + package_sales,
         by_course=by_course,
     )
 
@@ -73,12 +82,48 @@ async def list_users(
         .group_by(User.id)
         .order_by(User.created_at.desc())
     )
+    accesses = {a.user_id: a for a in (await session.execute(select(Access))).scalars().all()}
     out = []
     for user, owned_count in rows.all():
         item = AdminUserOut.model_validate(user)
         item.owned_courses_count = owned_count
+        row = accesses.get(user.id)
+        if row:
+            item.access_until = row.expires_at if pkg.is_active(row) else None
+            item.claimed_at = row.claimed_at
+            item.payer_name = row.payer_name
         out.append(item)
+    out.sort(key=lambda u: u.claimed_at is None)  # заявки «Я оплатил» — наверх
     return out
+
+
+@router.post("/users/{user_id}/access")
+async def set_user_access(
+    user_id: int,
+    payload: AdminAccessIn,
+    x_telegram_init_data: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_session),
+):
+    """paid — оплата проверена, free — бесплатный доступ (оба на 6 месяцев), revoke — закрыть."""
+    await require_admin(session, x_telegram_init_data)
+    if not await session.get(User, user_id):
+        raise HTTPException(status_code=404, detail="Ученик не найден")
+    row = await session.get(Access, user_id)
+    if not row:
+        row = Access(user_id=user_id)
+        session.add(row)
+    now = datetime.utcnow()
+    if payload.action == "revoke":
+        row.expires_at = now
+    else:
+        # Продление не съедает остаток действующего доступа.
+        row.expires_at = (row.expires_at if pkg.is_active(row) else now) + pkg.ACCESS_DURATION
+        row.source = payload.action
+        if payload.action == "paid":
+            row.price_paid = (row.price_paid or 0) + pkg.PRICE_KZT
+    row.claimed_at = None
+    await session.commit()
+    return {"status": "ok"}
 
 
 @router.post("/courses", response_model=CourseOut)
