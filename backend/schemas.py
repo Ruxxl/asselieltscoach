@@ -1,6 +1,7 @@
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class LessonBrief(BaseModel):
@@ -35,7 +36,8 @@ class CourseOut(BaseModel):
     price_kzt: int
     order: int
     modules: list[ModuleOut] = []
-    owned: bool = False  # куплен ли курс текущим пользователем (по X-Telegram-Init-Data)
+    owned: bool = False  # открыт ли курс текущему пользователю (по X-Telegram-Init-Data)
+    in_development: bool = False  # в курсе ещё нет ни одного урока
     progress_percent: int | None = None  # None — в курсе ещё нет реальных уроков, а не 0%
 
     class Config:
@@ -104,6 +106,7 @@ class SpeakingTopicPublicOut(BaseModel):
     part: str
     category: str
     question_count: int
+    locked: bool = False
 
 
 class AdminSpeakingTopicIn(BaseModel):
@@ -203,20 +206,22 @@ class SpeakingImproveResult(BaseModel):
     improved_answer: str
 
 
-class PaymentStartOut(BaseModel):
-    """owned=True — курс уже доступен (куплен раньше или Halyk ещё не настроен, пилот).
-    Иначе фронтенд подключает js_url и вызывает halyk.pay(payment)."""
+class AccessOut(BaseModel):
+    active: bool
+    expires_at: datetime | None = None
+    pending: bool = False  # ученик нажал «Я оплатил», преподаватель ещё не открыл доступ
+    price_kzt: int
+    months: int
+    show_price_deadline: bool
+    pay_url: str
 
-    owned: bool = False
-    payment_id: int | None = None
-    js_url: str | None = None
-    payment: dict | None = None
+
+class AccessClaimRequest(BaseModel):
+    payer_name: str = Field(min_length=2, max_length=128)
 
 
-class PaymentStatusOut(BaseModel):
-    status: str  # pending / paid / failed
-    course_code: str
-    failure_reason: str | None = None
+class AdminAccessIn(BaseModel):
+    action: Literal["paid", "free", "revoke"]
 
 
 class NewsPostOut(BaseModel):
@@ -247,6 +252,9 @@ class AdminUserOut(BaseModel):
     username: str | None
     full_name: str | None
     owned_courses_count: int = 0  # не в ORM-модели — проставляется в роутере после model_validate
+    access_until: datetime | None = None
+    claimed_at: datetime | None = None
+    payer_name: str | None = None
     created_at: datetime
 
     class Config:

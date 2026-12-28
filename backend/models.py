@@ -88,8 +88,7 @@ class LessonQuestion(Base):
 class CoursePurchase(Base):
     """Факт покупки курса — реальная запись владения, не клиентская заглушка.
 
-    Создаётся после подтверждённой оплаты через Halyk ePay (см. Payment ниже), а пока Halyk
-    не настроен — сразу при покупке (пилот). Доступ к урокам проверяется по этой таблице.
+    Приём оплаты пока не подключён (будет Kaspi Pay). Доступ к урокам проверяется по этой таблице.
     """
 
     __tablename__ = "course_purchases"
@@ -100,6 +99,20 @@ class CoursePurchase(Base):
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"))
     price_paid: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class Access(Base):
+    """Доступ к пакету «курс + тренажёр» — одна строка на ученика. Не удаляется (удаления не
+    уходят в Google Таблицу): чтобы закрыть доступ, expires_at ставится в прошлое."""
+
+    __tablename__ = "access"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    source: Mapped[str | None] = mapped_column(String(8), nullable=True)  # paid / free
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # заявка «Я оплатил»
+    payer_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    price_paid: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class LessonProgress(Base):
@@ -228,28 +241,3 @@ class NewsPost(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
-class Payment(Base):
-    """Платёж за курс через Halyk ePay (backend/routers/payments.py). Доступ к курсу выдаёт не
-    эта запись, а CoursePurchase, которая создаётся, только когда банк подтвердил оплату.
-
-    Таблица "course_payments", а не прежняя "payments": та была заготовкой без провайдера
-    (amount_rub), так и не использовалась, а create_all() не умеет менять колонки существующей таблицы.
-    """
-
-    __tablename__ = "course_payments"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
-    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"))
-    amount_kzt: Mapped[int] = mapped_column(Integer)
-    invoice_id: Mapped[str] = mapped_column(String(15), unique=True)  # номер заказа для Halyk, 6–15 цифр
-    # Случайный секрет заказа: уходит в банк при получении токена и возвращается в postLink —
-    # так отличаем настоящее уведомление банка от подделанного запроса на наш эндпоинт.
-    secret_hash: Mapped[str] = mapped_column(String(64))
-    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending / paid / failed
-    provider_status: Mapped[str | None] = mapped_column(String(32), nullable=True)  # statusName из Halyk
-    provider_reference: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    card_mask: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
-    paid_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

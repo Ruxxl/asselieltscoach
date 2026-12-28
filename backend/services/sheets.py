@@ -1,7 +1,7 @@
 """Копия важных данных в Google Таблице (через Apps Script из sheets/apps_script.gs).
 
 SQLite на Render free стирается при каждом деплое и перезапуске, поэтому учеников, покупки курсов,
-платежи Halyk и прогресс по урокам сервер дублирует в Таблицу, а при старте восстанавливает из неё.
+прогресс по урокам сервер дублирует в Таблицу, а при старте восстанавливает из неё.
 Рабочей базой остаётся SQLite: Таблица медленная (1–3 с на запрос) и с лимитами, читать из неё
 на каждый запрос нельзя.
 
@@ -12,7 +12,6 @@ SQLite на Render free стирается при каждом деплое и �
 import asyncio
 import json
 import logging
-import secrets
 from datetime import datetime
 
 import aiohttp
@@ -22,11 +21,11 @@ from sqlalchemy.orm import Session
 
 from backend.config import SHEETS_ENABLED, SHEETS_SECRET, SHEETS_WEBHOOK_URL
 from backend.database import SessionLocal
-from backend.models import Course, CoursePurchase, LessonProgress, Payment, User
+from backend.models import Course, CoursePurchase, LessonProgress, User
 
 logger = logging.getLogger(__name__)
 
-SHEETS = ["users", "purchases", "payments", "lesson_progress"]
+SHEETS = ["users", "purchases", "lesson_progress"]
 _TIMEOUT = aiohttp.ClientTimeout(total=60)
 _BATCH = 50
 
@@ -60,24 +59,6 @@ def _snapshot(obj, is_new: bool) -> tuple[str, dict] | None:
     elif isinstance(obj, LessonProgress):
         row = {"key": f"{obj.user_id}:{obj.lesson_id}", "user_id": obj.user_id, "lesson_id": obj.lesson_id}
         sheet = "lesson_progress"
-    elif isinstance(obj, Payment):
-        # secret_hash не пишем: Таблицу видит больше людей, чем сервер. После восстановления
-        # postLink по старым заказам проигнорируется, а статус всё равно сверится с банком.
-        row = {
-            "key": obj.invoice_id,
-            "id": obj.id,
-            "user_id": obj.user_id,
-            "course_id": obj.course_id,
-            "amount_kzt": obj.amount_kzt,
-            "invoice_id": obj.invoice_id,
-            "status": obj.status,
-            "provider_status": obj.provider_status,
-            "provider_reference": obj.provider_reference,
-            "card_mask": obj.card_mask,
-            "failure_reason": obj.failure_reason,
-            "paid_at": _iso(obj.paid_at),
-        }
-        sheet = "payments"
     else:
         return None
     if is_new:
@@ -275,37 +256,10 @@ async def restore(session: AsyncSession) -> None:
             done.add(pair)
             progress += 1
 
-        known = set((await session.execute(select(Payment.invoice_id))).scalars().all())
-        payments = 0
-        for r in data.get("payments") or []:
-            course_id = code_to_id.get(r.get("course_code") or "")
-            if not r.get("invoice_id") or r["invoice_id"] in known or not course_id:
-                continue
-            session.add(
-                Payment(
-                    # Тот же id: он в backLink (?payment=<id>), если ученик платил как раз во время деплоя.
-                    id=int(r["id"]) if r.get("id") else None,
-                    user_id=int(r["user_id"]),
-                    course_id=course_id,
-                    amount_kzt=int(float(r.get("amount_kzt") or 0)),
-                    invoice_id=r["invoice_id"],
-                    secret_hash=secrets.token_hex(16),
-                    status=r.get("status") or "pending",
-                    provider_status=r.get("provider_status"),
-                    provider_reference=r.get("provider_reference"),
-                    card_mask=r.get("card_mask"),
-                    failure_reason=r.get("failure_reason"),
-                    created_at=_parse_dt(r.get("created_at")) or datetime.utcnow(),
-                    paid_at=_parse_dt(r.get("paid_at")),
-                )
-            )
-            known.add(r["invoice_id"])
-            payments += 1
-
         await session.commit()
         logger.info(
-            "Sheets restore: %s users, %s purchases, %s lesson progress, %s payments",
-            users, purchases, progress, payments,
+            "Sheets restore: %s users, %s purchases, %s lesson progress",
+            users, purchases, progress,
         )
     finally:
         session.info.pop("sheets_skip", None)
