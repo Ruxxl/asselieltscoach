@@ -3,7 +3,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from backend.access import has_access
 from backend.auth import get_or_create_user, require_user
 from backend.database import get_session
 from backend.models import Course, CoursePurchase, Lesson, LessonProgress, Module
@@ -50,14 +49,12 @@ async def _require_lesson_access(
     if await _is_preview_module(lesson.module_id, course.id, session):
         return
     user = await require_user(session, init_data)
-    if await has_access(session, user.id):
-        return
     owned = await session.execute(
         select(CoursePurchase.id).where(CoursePurchase.user_id == user.id, CoursePurchase.course_id == course.id)
     )
     if not owned.first():
         raise HTTPException(
-            status_code=403, detail="Нет доступа. Купи пакет, чтобы открыть остальные уроки."
+            status_code=403, detail="Курс не куплен. Купи его в каталоге, чтобы открыть остальные уроки."
         )
 
 

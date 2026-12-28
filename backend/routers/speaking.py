@@ -5,8 +5,7 @@ from fastapi import APIRouter, Depends, Form, Header, HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.access import free_topic_ids, has_access
-from backend.auth import get_or_create_user, require_user
+from backend.auth import require_user
 from backend.database import get_session
 from backend.models import SpeakingSession, SpeakingTopic
 from backend.schemas import (
@@ -61,17 +60,10 @@ def _load_steps(speaking_session: SpeakingSession) -> list[dict]:
     return json.loads(speaking_session.transcript_json) if speaking_session.transcript_json else []
 
 
-async def _require_topic_access(session: AsyncSession, topic_id: int | None, user_id: int) -> None:
-    if topic_id in await free_topic_ids(session) or await has_access(session, user_id):
-        return
-    raise HTTPException(status_code=402, detail="Тема закрыта. Купи пакет, чтобы открыть все темы.")
-
-
 async def _get_own_session(session: AsyncSession, session_id: int, user_id: int) -> SpeakingSession:
     speaking_session = await session.get(SpeakingSession, session_id)
     if not speaking_session or speaking_session.user_id != user_id:
         raise HTTPException(status_code=404, detail="Сессия не найдена")
-    await _require_topic_access(session, speaking_session.topic_id, user_id)
     return speaking_session
 
 
@@ -98,13 +90,7 @@ def _answered_step(steps: list[dict], index: int) -> dict:
 
 
 @router.get("/topics", response_model=list[SpeakingTopicPublicOut])
-async def list_speaking_topics(
-    x_telegram_init_data: str | None = Header(default=None),
-    session: AsyncSession = Depends(get_session),
-):
-    user = await get_or_create_user(session, x_telegram_init_data)
-    package = await has_access(session, user.id if user else None)
-    free = await free_topic_ids(session)
+async def list_speaking_topics(session: AsyncSession = Depends(get_session)):
     rows = await session.execute(
         select(SpeakingTopic).where(SpeakingTopic.is_active == True).order_by(SpeakingTopic.order)  # noqa: E712
     )
@@ -115,7 +101,6 @@ async def list_speaking_topics(
             part=t.part or "part1",
             category=t.category or "other",
             question_count=len(build_steps(t)),
-            locked=not (package or t.id in free),
         )
         for t in rows.scalars().all()
     ]
@@ -131,7 +116,6 @@ async def start_session(
     topic = await session.get(SpeakingTopic, body.topic_id)
     if not topic or not topic.is_active:
         raise HTTPException(status_code=400, detail="Тема не найдена")
-    await _require_topic_access(session, topic.id, user.id)
     steps = build_steps(topic)
     if not steps:
         raise HTTPException(status_code=400, detail="В теме пока нет вопросов")

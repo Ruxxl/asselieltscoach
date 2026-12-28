@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.config import BOT_TOKEN, DISABLE_BOT_POLLING, WEBAPP_DIR
 from backend.database import SessionLocal, init_db
-from backend.routers import access, admin, courses, grammar, lessons, news, reading_test, speaking, writing
+from backend.routers import admin, courses, grammar, lessons, news, reading_test, speaking, writing
 from backend.seed_data import seed_if_empty, seed_speaking_topics_if_empty
 from backend.services import sheets
 
@@ -47,7 +47,6 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Assel IELTS API", lifespan=lifespan)
 
-app.include_router(access.router)
 app.include_router(courses.router)
 app.include_router(lessons.router)
 app.include_router(reading_test.router)

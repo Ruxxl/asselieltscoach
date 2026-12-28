@@ -101,20 +101,6 @@ class CoursePurchase(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
-class Access(Base):
-    """Доступ к пакету «курс + тренажёр» — одна строка на ученика. Не удаляется (удаления не
-    уходят в Google Таблицу): чтобы закрыть доступ, expires_at ставится в прошлое."""
-
-    __tablename__ = "access"
-
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    source: Mapped[str | None] = mapped_column(String(8), nullable=True)  # paid / free
-    claimed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # заявка «Я оплатил»
-    payer_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    price_paid: Mapped[int] = mapped_column(Integer, default=0)
-
-
 class LessonProgress(Base):
     """Факт прохождения теста урока пользователем — основа реального % прогресса курса."""
 
