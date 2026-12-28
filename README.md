@@ -58,3 +58,8 @@ python -m bot.main
 ## Безопасность
 
 `.env` в `.gitignore` — не коммитьте токен бота и ключ Gemini. Если токен уже где-то "засветился" — перевыпустите его в @BotFather командой `/revoke`.
+
+## Cloudflare (публичный адрес)
+
+https://asselielts.ruslanisin00.workers.dev — Worker из `cloudflare/` раздаёт `webapp/` и проксирует `/api/*` на Render.
+Каждый push в `main` выкладывается автоматически (Workers Builds). Сменился адрес сервиса Render — поменяйте `BACKEND_ORIGIN` в `cloudflare/wrangler.jsonc`.
