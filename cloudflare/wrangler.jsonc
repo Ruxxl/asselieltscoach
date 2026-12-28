@@ -1,0 +1,10 @@
+{
+  "name": "asselielts",
+  "main": "worker.js",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": true,
+  // Фронт раздаётся прямо из webapp/ — та же папка, что отдаёт backend.
+  "assets": { "directory": "../webapp", "run_worker_first": ["/api/*"] },
+  // Адрес сервиса на Render. Сменился — поменять здесь и выполнить deploy.
+  "vars": { "BACKEND_ORIGIN": "https://asselieltscoach-nsum.onrender.com" }
+}
