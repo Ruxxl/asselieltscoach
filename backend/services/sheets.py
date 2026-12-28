@@ -1,7 +1,8 @@
 """Копия важных данных в Google Таблице (через Apps Script из sheets/apps_script.gs).
 
 SQLite на Render free стирается при каждом деплое и перезапуске, поэтому учеников, покупки курсов,
-прогресс по урокам сервер дублирует в Таблицу, а при старте восстанавливает из неё.
+прогресс по урокам и остальные данные (см. sheets_mirror.py) сервер дублирует в Таблицу, а при старте
+восстанавливает из неё.
 Рабочей базой остаётся SQLite: Таблица медленная (1–3 с на запрос) и с лимитами, читать из неё
 на каждый запрос нельзя.
 
@@ -22,15 +23,20 @@ from sqlalchemy.orm import Session
 from backend.config import SHEETS_ENABLED, SHEETS_SECRET, SHEETS_WEBHOOK_URL
 from backend.database import SessionLocal
 from backend.models import Access, Course, CoursePurchase, LessonProgress, User
+from backend.services import sheets_mirror
 
 logger = logging.getLogger(__name__)
 
-SHEETS = ["users", "purchases", "lesson_progress", "access"]
+SHEETS = ["users", "purchases", "lesson_progress", "access", *sheets_mirror.SHEETS]
 _TIMEOUT = aiohttp.ClientTimeout(total=60)
 _BATCH = 50
+_MIRROR_BATCH = 20  # строки зеркала широкие, Apps Script пишет их дольше
 
 _queue: asyncio.Queue[tuple[str, dict]] | None = None
 _worker_task: asyncio.Task | None = None
+# Пока Таблица не прочитана, зеркало не пишем: id в пустой базе начинаются заново и затёрли бы старые строки.
+_mirror_ready = False
+_backfill: list[tuple[str, int]] = []
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -51,7 +57,7 @@ def _snapshot(obj, is_new: bool) -> tuple[str, dict] | None:
     загружен (и подгрузить его в событии нельзя) — поэтому для новых строк берём текущее время."""
     now = _iso(datetime.utcnow())
     if isinstance(obj, User):
-        row = {"key": str(obj.id), "id": obj.id, "username": obj.username, "full_name": obj.full_name, "level": obj.level}
+        row = {"key": str(obj.id), "id": obj.id, "username": obj.username, "full_name": obj.full_name, "level": obj.level, "xp": obj.xp, "streak": obj.streak}
         sheet = "users"
     elif isinstance(obj, CoursePurchase):
         row = {"user_id": obj.user_id, "course_id": obj.course_id, "price_paid": obj.price_paid}
@@ -72,6 +78,8 @@ def _snapshot(obj, is_new: bool) -> tuple[str, dict] | None:
         sheet = "access"
     else:
         return None
+    if isinstance(obj, User):
+        row = {k: v for k, v in row.items() if v is not None or k not in ("xp", "streak")}
     if is_new:
         row["created_at"] = now
     row["updated_at"] = now
@@ -83,6 +91,12 @@ def _collect(session: Session, flush_context) -> None:
     if not SHEETS_ENABLED or session.info.get("sheets_skip"):
         return
     pending = session.info.setdefault("sheets_pending", [])
+    if _mirror_ready:
+        dirty = [o for o in session.dirty if session.is_modified(o, include_collections=False)]
+        for obj in [*session.new, *dirty, *session.deleted]:
+            table = getattr(obj, "__tablename__", None)
+            if table in sheets_mirror.MODELS:
+                pending.append((table, {"mirror_id": obj.id}))
     for obj in session.new:
         snap = _snapshot(obj, is_new=True)
         if snap:
@@ -162,10 +176,20 @@ async def _worker() -> None:
         by_sheet: dict[str, dict[str, dict]] = {}
         for sheet, row in batch:
             rows = by_sheet.setdefault(sheet, {})
-            key = row.get("key") or f"{row.get('user_id')}:{row.get('course_id')}"
+            key = row.get("mirror_id") or row.get("key") or f"{row.get('user_id')}:{row.get('course_id')}"
             rows[key] = {**rows.get(key, {}), **row}
         for sheet, rows in by_sheet.items():
-            await _send(sheet, list(rows.values()))
+            if sheet not in sheets_mirror.MODELS:
+                await _send(sheet, list(rows.values()))
+                continue
+            try:
+                ids = [r["mirror_id"] for r in rows.values()]
+                for i in range(0, len(ids), _MIRROR_BATCH):
+                    async with SessionLocal() as session:
+                        full = await sheets_mirror.rows_for(session, sheet, ids[i : i + _MIRROR_BATCH])
+                    await _send(sheet, full)
+            except Exception:
+                logger.exception("Sheets mirror of %s failed", sheet)
         for _ in batch:
             _queue.task_done()
 
@@ -176,6 +200,10 @@ def start() -> None:
         return
     _queue = asyncio.Queue()
     _worker_task = asyncio.create_task(_worker())
+    # Первичная выгрузка того, чего в Таблице ещё нет.
+    for table, row_id in _backfill:
+        _queue.put_nowait((table, {"mirror_id": row_id}))
+    _backfill.clear()
 
 
 async def stop() -> None:
@@ -208,7 +236,10 @@ async def restore(session: AsyncSession) -> None:
         return
 
     session.info["sheets_skip"] = True
+    global _mirror_ready
     try:
+        # Курсы — до покупок: покупки ищут курс по коду.
+        _backfill[:] = await sheets_mirror.restore(session, data)
         code_to_id = {code: cid for cid, code in (await _course_codes()).items()}
 
         users = 0
@@ -221,6 +252,8 @@ async def restore(session: AsyncSession) -> None:
                     username=r.get("username"),
                     full_name=r.get("full_name"),
                     level=r.get("level"),
+                    xp=int(float(r.get("xp") or 0)),
+                    streak=int(float(r.get("streak") or 0)),
                     created_at=_parse_dt(r.get("created_at")) or datetime.utcnow(),
                 )
             )
@@ -284,6 +317,7 @@ async def restore(session: AsyncSession) -> None:
             granted.add(int(r["user_id"]))
 
         await session.commit()
+        _mirror_ready = True
         logger.info(
             "Sheets restore: %s users, %s purchases, %s lesson progress",
             users, purchases, progress,
